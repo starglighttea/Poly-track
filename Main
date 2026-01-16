@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Poly Track</title>
+<style>
+body {
+  margin:0;
+  background:#0f0f0f;
+  color:white;
+  font-family:Arial;
+  text-align:center;
+}
+canvas { display:block; margin:auto; background:#1a1a1a; }
+</style>
+</head>
+<body>
+
+<h2>🏁 POLY TRACK</h2>
+<p>WASD + SHIFT (Nitro)</p>
+<canvas id="game" width="900" height="520"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let keys = {};
+document.addEventListener("keydown", e => keys[e.key.toLowerCase()] = true);
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+
+// ---------- AUDIO ----------
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function sound(freq, dur, type="sine"){
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.value = 0.12;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + dur);
+}
+
+// ---------- TRACK ----------
+const track = {
+  checkpoints: [
+    {x:450,y:80,r:30},
+    {x:800,y:260,r:30},
+    {x:450,y:440,r:30},
+    {x:100,y:260,r:30}
+  ],
+  canisters: [
+    {x:300,y:150,active:true},
+    {x:600,y:150,active:true},
+    {x:450,y:380,active:true}
+  ]
+};
+
+// ---------- CAR ----------
+class Car {
+  constructor(x,y,color,ai=false,name="AI"){
+    this.x=x; this.y=y;
+    this.angle=0;
+    this.speed=0;
+    this.color=color;
+    this.ai=ai;
+    this.name=name;
+    this.cp=0;
+    this.lap=0;
+
+    // Nitro
+    this.nitro=100;
+    this.maxNitro=100;
+  }
+
+  update(){
+    if(!this.ai){
+      if(keys.w) this.speed+=0.15;
+      if(keys.s) this.speed-=0.1;
+      if(keys.a) this.angle-=0.05;
+      if(keys.d) this.angle+=0.05;
+
+      if(keys.shift && this.nitro>0){
+        this.speed+=0.35;
+        this.nitro-=1.4;
+        sound(800,0.02,"sawtooth");
+      } else {
+        this.nitro=Math.min(this.maxNitro,this.nitro+0.25);
+      }
+    } else {
+      const cp = track.checkpoints[this.cp];
+      const target = Math.atan2(cp.y-this.y,cp.x-this.x);
+      const diff = Math.atan2(Math.sin(target-this.angle),Math.cos(target-this.angle));
+      this.angle += diff * 0.04;
+      this.speed += 0.08;
+    }
+
+    this.speed *= 0.97;
+    this.speed = Math.max(Math.min(this.speed,4.5),-2);
+
+    this.x += Math.cos(this.angle)*this.speed;
+    this.y += Math.sin(this.angle)*this.speed;
+
+    this.x = Math.max(40,Math.min(860,this.x));
+    this.y = Math.max(40,Math.min(480,this.y));
+
+    this.checkCheckpoint();
+    this.checkCanisters();
+  }
+
+  checkCheckpoint(){
+    const cp = track.checkpoints[this.cp];
+    if(Math.hypot(this.x-cp.x,this.y-cp.y)<cp.r){
+      this.cp++;
+      if(this.cp>=track.checkpoints.length){
+        this.cp=0;
+        this.lap++;
+        sound(600,0.15,"square");
+      }
+    }
+  }
+
+  checkCanisters(){
+    track.canisters.forEach(c=>{
+      if(c.active && Math.hypot(this.x-c.x,this.y-c.y)<16){
+        this.nitro=this.maxNitro;
+        c.active=false;
+        sound(1200,0.1,"triangle");
+        setTimeout(()=>c.active=true,4000);
+      }
+    });
+  }
+
+  draw(){
+    ctx.save();
+    ctx.translate(this.x,this.y);
+    ctx.rotate(this.angle);
+    ctx.fillStyle=this.color;
+    ctx.beginPath();
+    ctx.moveTo(15,0);
+    ctx.lineTo(-10,-8);
+    ctx.lineTo(-10,8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ---------- COLLISIONS ----------
+function handleCollisions(cars){
+  for(let i=0;i<cars.length;i++){
+    for(let j=i+1;j<cars.length;j++){
+      let a=cars[i], b=cars[j];
+      if(Math.hypot(a.x-b.x,a.y-b.y)<20){
+        a.speed*=0.85;
+        b.speed*=0.85;
+        sound(200,0.05,"square");
+      }
+    }
+  }
+}
+
+// ---------- MINI MAP ----------
+function drawMiniMap(cars){
+  ctx.fillStyle="#000";
+  ctx.fillRect(720,20,160,100);
+  ctx.strokeStyle="#fff";
+  ctx.strokeRect(720,20,160,100);
+
+  cars.forEach(c=>{
+    ctx.fillStyle=c.color;
+    ctx.fillRect(
+      720+(c.x/900)*160,
+      20+(c.y/520)*100,
+      4,4
+    );
+  });
+}
+
+// ---------- UI ----------
+function drawNitroBar(){
+  ctx.fillStyle="#333";
+  ctx.fillRect(20,480,200,15);
+  ctx.fillStyle="#00bfff";
+  ctx.fillRect(20,480,(player.nitro/player.maxNitro)*200,15);
+  ctx.strokeStyle="#fff";
+  ctx.strokeRect(20,480,200,15);
+  ctx.fillText("NITRO",20,475);
+}
+
+// ---------- GAME ----------
+let player;
+let aiCars;
+
+function resetGame(){
+  player = new Car(450,260,"white",false,"YOU");
+  aiCars = [
+    new Car(430,300,"#f1c40f",true),
+    new Car(470,300,"#1abc9c",true),
+    new Car(450,320,"#e84393",true)
+  ];
+}
+resetGame();
+
+// ---------- LOOP ----------
+function loop(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // Track
+  ctx.fillStyle="#2c3e50";
+  ctx.fillRect(40,40,820,440);
+
+  // Checkpoints
+  track.checkpoints.forEach(c=>{
+    ctx.strokeStyle="#555";
+    ctx.beginPath();
+    ctx.arc(c.x,c.y,c.r,0,Math.PI*2);
+    ctx.stroke();
+  });
+
+  // Nitro canisters
+  track.canisters.forEach(c=>{
+    if(c.active){
+      ctx.fillStyle="#00ffea";
+      ctx.beginPath();
+      ctx.arc(c.x,c.y,8,0,Math.PI*2);
+      ctx.fill();
+    }
+  });
+
+  player.update();
+  aiCars.forEach(a=>a.update());
+  handleCollisions([player,...aiCars]);
+
+  player.draw();
+  aiCars.forEach(a=>a.draw());
+
+  drawMiniMap([player,...aiCars]);
+  drawNitroBar();
+
+  ctx.fillStyle="white";
+  ctx.fillText(`Lap: ${player.lap+1}`,20,20);
+
+  requestAnimationFrame(loop);
+}
+loop();
+
+document.addEventListener("keydown",e=>{
+  if(e.key.toLowerCase()==="r") resetGame();
+});
+</script>
+</body>
+</html>
